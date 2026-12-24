@@ -1,0 +1,78 @@
+x-app: &app
+  image: oni:local
+  restart: on-failure
+x-env: &env
+  HOST: 0.0.0.0
+  ACCOUNT_URL: http://account:3101
+  AUTH_URL: http://auth:3102
+  INTERNAL_KEY: ${INTERNAL_KEY:?run node scripts/env.cjs}
+  DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?run node scripts/env.cjs}@postgres:5432/postgres
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      retries: 15
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh","--bootstrap-server","kafka:9092","--list"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+  account:
+    <<: *app
+    command: ["node", "dist/account.js"]
+    environment:
+      <<: *env
+    ports: ["127.0.0.1:3101:3101"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  auth:
+    <<: *app
+    command: ["node", "dist/auth.js"]
+    environment:
+      <<: *env
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?run node scripts/env.cjs}
+    ports: ["127.0.0.1:3102:3102"]
+    depends_on:
+      redis: {condition: service_healthy}
+
+  transaction:
+    <<: *app
+    command: ["node", "dist/transaction.js"]
+    environment:
+      <<: *env
+      KAFKA_BROKER: kafka:9092
+    ports: ["127.0.0.1:3103:3103"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+
+volumes:
+  pgdata: {}

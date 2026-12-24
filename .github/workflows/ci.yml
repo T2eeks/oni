@@ -1,0 +1,72 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+  compose:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/env.cjs && docker compose config -q
+      - run: docker build -t oni:local .
+      - run: docker compose up -d --wait --wait-timeout 150
+      - run: npm run smoke
+      - name: Check five Kafka events
+        run: |
+          docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic oni.operations --from-beginning --max-messages 5 --timeout-ms 45000 > events
+          cat events
+          test "$(wc -l < events)" = 5
+          grep -q compensated events
+          grep -q rejected events
+      - if: failure()
+        run: docker compose logs --tail=50
+      - if: always()
+        run: docker compose down -v
+  kubernetes:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: oni
+      - run: docker build -t oni:local . && kind load docker-image oni:local --name oni
+      - name: Deploy and scale
+        run: |
+          node scripts/env.cjs
+          kubectl create secret generic oni --from-env-file=.env
+          kubectl apply -f k8s/stack.yaml
+          kubectl scale deployment auth --replicas=2
+          kubectl wait --for=condition=available deployment --all --timeout=210s
+          kubectl rollout status deployment/auth --timeout=120s
+          kubectl get pods
+      - name: Test through Kubernetes services
+        run: |
+          kubectl port-forward service/account 3101:3101 &
+          kubectl port-forward service/auth 3102:3102 &
+          kubectl port-forward service/transaction 3103:3103 &
+          npm run smoke
+      - if: failure()
+        run: kubectl get pods && kubectl get events --sort-by=.lastTimestamp | tail -40

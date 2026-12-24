@@ -1,0 +1,163 @@
+apiVersion: v1
+kind: Service
+metadata: {name: account}
+spec:
+  selector: {app: account}
+  ports: [{port: 3101}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: account}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: account}
+  template:
+    metadata:
+      labels: {app: account}
+    spec:
+      containers:
+        - name: account
+          image: oni:local
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 3101}]
+          command: ["node","dist/account.js"]
+          env:
+            - {name: HOST, value: "0.0.0.0"}
+            - {name: ACCOUNT_URL, value: "http://account:3101"}
+            - {name: AUTH_URL, value: "http://auth:3102"}
+            - name: INTERNAL_KEY
+              valueFrom: {secretKeyRef: {name: oni, key: INTERNAL_KEY}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
+            - {name: DATABASE_URL, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/postgres"}
+          readinessProbe:
+            httpGet: {path: /health, port: 3101}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata: {name: auth}
+spec:
+  selector: {app: auth}
+  ports: [{port: 3102}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: auth}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: auth}
+  template:
+    metadata:
+      labels: {app: auth}
+    spec:
+      containers:
+        - name: auth
+          image: oni:local
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 3102}]
+          command: ["node","dist/auth.js"]
+          env:
+            - {name: HOST, value: "0.0.0.0"}
+            - {name: ACCOUNT_URL, value: "http://account:3101"}
+            - {name: AUTH_URL, value: "http://auth:3102"}
+            - name: INTERNAL_KEY
+              valueFrom: {secretKeyRef: {name: oni, key: INTERNAL_KEY}}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: oni, key: JWT_SECRET}}
+          readinessProbe:
+            httpGet: {path: /health, port: 3102}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata: {name: transaction}
+spec:
+  selector: {app: transaction}
+  ports: [{port: 3103}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: transaction}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: transaction}
+  template:
+    metadata:
+      labels: {app: transaction}
+    spec:
+      containers:
+        - name: transaction
+          image: oni:local
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 3103}]
+          command: ["node","dist/transaction.js"]
+          env:
+            - {name: HOST, value: "0.0.0.0"}
+            - {name: ACCOUNT_URL, value: "http://account:3101"}
+            - {name: AUTH_URL, value: "http://auth:3102"}
+            - name: INTERNAL_KEY
+              valueFrom: {secretKeyRef: {name: oni, key: INTERNAL_KEY}}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
+            - {name: DATABASE_URL, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/postgres"}
+          readinessProbe:
+            httpGet: {path: /health, port: 3103}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 5432}]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
+          readinessProbe:
+            exec: {command: ["pg_isready","-U","postgres"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 6379}]
