@@ -9,3 +9,8 @@ CREATE TABLE IF NOT EXISTS account.entries (
  user_id uuid REFERENCES account.users(id) NOT NULL,
  delta bigint NOT NULL, PRIMARY KEY(operation,step)
 );
+
+CREATE TABLE IF NOT EXISTS account.receipts (
+ operation uuid NOT NULL, step text NOT NULL,
+ status text NOT NULL, PRIMARY KEY(operation,step)
+);

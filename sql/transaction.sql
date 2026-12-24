@@ -12,3 +12,9 @@ CREATE TABLE IF NOT EXISTS ledger.outbox (
  id uuid PRIMARY KEY REFERENCES ledger.operations(id),
  state text NOT NULL, sent boolean NOT NULL DEFAULT false
 );
+
+ALTER TABLE ledger.operations ADD COLUMN IF NOT EXISTS step text;
+ALTER TABLE ledger.operations ADD COLUMN IF NOT EXISTS sent_at timestamptz;
+UPDATE ledger.operations SET step=CASE WHEN kind='deposit' THEN 'credit' ELSE 'debit' END
+ WHERE step IS NULL AND state='pending';
+CREATE INDEX IF NOT EXISTS pending_steps ON ledger.operations(created_at) WHERE state='pending';

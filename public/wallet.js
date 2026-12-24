@@ -75,12 +75,17 @@ async function execute(kind, amount) {
       : kind === "transfer"
         ? b.id
         : undefined;
-  const result = await api(3, "/operations", a.token, {
+  let result = await api(3, "/operations", a.token, {
     requestId: crypto.randomUUID(),
     kind: kind === "missing" ? "transfer" : kind,
     amount,
     recipient,
   });
+  while (result.state === "pending") {
+    $("message").textContent = states.pending;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    result = await api(3, "/operations/" + result.id, a.token);
+  }
   await refresh();
   $("message").textContent = states[result.state];
 }

@@ -1,3 +1,6 @@
+import { broker, Command, Result } from "./broker";
+import { plainToInstance } from "class-transformer";
+import { validateOrReject } from "class-validator";
 import { redis, loginKey, connectCache } from "./cache";
 import { connect, query, atomic, start, guard, owner } from "./base";
 import {
@@ -11,7 +14,6 @@ import {
   ConflictException,
   UnauthorizedException,
   NotFoundException,
-  UnprocessableEntityException,
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
@@ -155,34 +157,70 @@ class Account {
       )
     )[0];
   }
-  // если проводка уже есть, баланс второй раз не меняем
+
   @ApiExcludeEndpoint() @Post("internal/entries") async apply(
     @Headers("x-internal-key") key: string,
     @Body() e: Entry,
   ) {
     guard(key);
-    return atomic(async (q) => {
-      const [user] = await q(
-        "select balance from account.users where id=$1 for update",
-        [e.id],
+    return changeBalance(e);
+  }
+}
+async function changeBalance(e: Command): Promise<Result> {
+  return atomic(async (q) => {
+    // сохраняем результат даже при отказе, чтобы повтор не изменил его
+    const first = await q(
+      "insert into account.receipts values($1,$2,'ok') on conflict do nothing returning operation",
+      [e.operation, e.step],
+    );
+    const ref = { operation: e.operation, step: e.step };
+    if (!first.length) {
+      const [row] = await q(
+        "select status from account.receipts where operation=$1 and step=$2",
+        [e.operation, e.step],
       );
-      if (!user) throw new NotFoundException("Счёт не найден");
-      const delta = e.step === "debit" ? -e.amount : e.amount;
-      const saved = await q(
+      return { ...ref, status: row.status };
+    }
+    const [user] = await q(
+      "select balance from account.users where id=$1 for update",
+      [e.id],
+    );
+    const delta = e.step === "debit" ? -e.amount : e.amount;
+    const status = !user
+      ? "missing"
+      : BigInt(user.balance) + BigInt(delta) < 0n
+        ? "insufficient"
+        : "ok";
+    if (status !== "ok") {
+      await q(
+        "update account.receipts set status=$3 where operation=$1 and step=$2",
+        [e.operation, e.step, status],
+      );
+    } else {
+      const inserted = await q(
         "insert into account.entries values($1,$2,$3,$4) on conflict do nothing returning operation",
         [e.operation, e.step, e.id, delta],
       );
-      if (!saved.length) return { applied: false };
-      if (BigInt(user.balance) + BigInt(delta) < 0n)
-        throw new UnprocessableEntityException("Недостаточно средств");
-      await q("update account.users set balance=balance+$2 where id=$1", [
-        e.id,
-        delta,
-      ]);
-      return { applied: true };
-    });
-  }
+      if (inserted.length)
+        await q("update account.users set balance=balance+$2 where id=$1", [
+          e.id,
+          delta,
+        ]);
+    }
+    return { ...ref, status };
+  });
 }
-Promise.all([connect("account"), connectCache()]).then(() =>
-  start(Account, "account", 3101),
-);
+async function main() {
+  await Promise.all([connect("account"), connectCache()]);
+  await broker<Command>(
+    "account",
+    "TransactionSaved",
+    async (command, publish) => {
+      await validateOrReject(plainToInstance(Entry, command));
+      const result = await changeBalance(command);
+      await publish("BalanceChanged", command.operation, result);
+    },
+  );
+  await start(Account, "account", 3101);
+}
+main();

@@ -46,7 +46,15 @@ const op = (kind, amount, recipient) => ({
   recipient,
   requestId: randomUUID(),
 });
-const send = (d, code = 201) => request(3, "/operations", code, d, ta);
+const send = async (d, code = 201) => {
+  let result = await request(3, "/operations", code, d, ta);
+  for (let i = 0; result.state === "pending" && i < 80; i++) {
+    await pause(500);
+    result = await request(3, "/operations/" + result.id, 200, undefined, ta);
+  }
+  assert.notEqual(result.state, "pending");
+  return result;
+};
 test("01 | readiness of three services", { timeout: 140000 }, async () => {
   for (const i of [1, 2, 3]) {
     for (let j = 0; j < 110; j++) {
@@ -108,6 +116,15 @@ test("06 | concurrent transfer replay is idempotent", async () => {
   const rows = await Promise.all([send(d), send(d)]);
   assert.equal(rows[0].id, rows[1].id);
   assert.equal(rows[0].state, "completed");
+  const receipt = await request(
+    3,
+    "/operations/" + rows[0].id,
+    200,
+    undefined,
+    tb,
+  );
+  assert.equal(receipt.amount, 2500);
+  await request(3, "/operations/" + randomUUID(), 404, undefined, tb);
   assert.deepEqual([await balance(ta), await balance(tb)], [7500, 2500]);
   console.log("transfer 2500 -> completed, A = 7500, B = 2500");
 });
@@ -161,7 +178,29 @@ test("11 | обновление токенов и выход", async () => {
 test("12 | повторный вход и удаление профиля", async () => {
   const user = data("Иван");
   const first = await request(1, "/users", 201, user);
+  function cached() {
+    return require("node:child_process")
+      .execFileSync(
+        "docker",
+        [
+          "compose",
+          "exec",
+          "-T",
+          "redis",
+          "redis-cli",
+          "--raw",
+          "get",
+          "oni:login:" + user.email,
+        ],
+        { encoding: "utf8" },
+      )
+      .trim();
+  }
   const token = await login(user);
+  if (process.env.CHECK_REDIS) {
+    assert.equal(cached(), first.id);
+    console.log("redis: login ->", first.id);
+  }
   const second = await login({ ...user, email: user.email.toUpperCase() });
   await request(2, "/login", 401, {
     email: user.email,
@@ -169,6 +208,10 @@ test("12 | повторный вход и удаление профиля", asyn
   });
   await request(1, "/me", 409, undefined, tb, "DELETE");
   await request(1, "/me", 200, undefined, token, "DELETE");
+  if (process.env.CHECK_REDIS) {
+    assert.equal(cached(), "");
+    console.log("redis: key removed after DELETE /me");
+  }
   await request(2, "/session", 401, undefined, second);
   await request(2, "/login", 401, {
     email: user.email,

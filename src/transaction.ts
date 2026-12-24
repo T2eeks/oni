@@ -16,7 +16,9 @@ import {
   Body,
   BadRequestException,
   ConflictException,
-  HttpException,
+  Param,
+  ParseUUIDPipe,
+  NotFoundException,
 } from "@nestjs/common";
 import {
   ApiBearerAuth,
@@ -24,7 +26,8 @@ import {
   ApiPropertyOptional,
 } from "@nestjs/swagger";
 import { IsUUID, IsIn, IsInt, Min, Max, IsOptional } from "class-validator";
-import { Kafka, logLevel } from "kafkajs";
+import { broker, Step, Result, Command } from "./broker";
+import { setTimeout as pause } from "node:timers/promises";
 
 class Operation {
   @ApiProperty() @IsUUID() requestId!: string;
@@ -45,80 +48,81 @@ type Row = {
   amount: number;
   recipient: string | null;
   state: string;
+  step: Step;
 };
-const producer = env.KAFKA_BROKER
-  ? new Kafka({
-      brokers: [env.KAFKA_BROKER],
-      clientId: "oni",
-      logLevel: logLevel.ERROR,
-    }).producer()
-  : null;
-// блокируем операцию, чтобы запрос и фоновая задача не выполнили её одновременно
-async function processOne(id: string) {
-  return atomic(async (q) => {
+
+let publish: Awaited<ReturnType<typeof broker>>;
+async function advance(result: Result) {
+  await atomic(async (q) => {
     const [op]: Row[] = await q(
       "select * from ledger.operations where id=$1 for update",
-      [id],
+      [result.operation],
     );
-    if (op.state !== "pending") return op;
-    const apply = (step: string, target: string) =>
-      call(account + "/internal/entries", {
-        id: target,
-        operation: id,
-        step,
-        amount: op.amount,
-      });
-    try {
-      await apply(op.kind === "deposit" ? "credit" : "debit", op.actor);
-      op.state = "completed";
-    } catch (e) {
-      if (!(e instanceof HttpException) || e.getStatus() !== 422) throw e;
-      op.state = "rejected";
+    // подтверждение предыдущего шага могло прийти повторно
+    if (!op || op.state !== "pending" || op.step !== result.step) return;
+    let state = "completed";
+    let next: Step | undefined;
+    if (op.step === "refund") {
+      if (result.status !== "ok") throw Error("Не выполнен возврат");
+      state = "compensated";
+    } else if (result.status !== "ok") {
+      if (op.kind === "transfer" && op.step === "credit") next = "refund";
+      else state = "rejected";
+    } else if (op.kind === "transfer" && op.step === "debit") next = "credit";
+    if (next) {
+      await q("update ledger.operations set step=$2,sent_at=null where id=$1", [
+        op.id,
+        next,
+      ]);
+    } else {
+      await q("update ledger.operations set state=$2 where id=$1", [
+        op.id,
+        state,
+      ]);
+      await q("insert into ledger.outbox(id,state) values ($1,$2)", [
+        op.id,
+        state,
+      ]);
     }
-    if (op.kind === "transfer" && op.state === "completed") {
-      try {
-        await apply("credit", op.recipient!);
-      } catch (e) {
-        // при таймауте деньги могли уже поступить, поэтому возвращаем их только при 404
-        if (!(e instanceof HttpException) || e.getStatus() !== 404) throw e;
-        await apply("refund", op.actor);
-        op.state = "compensated";
-      }
-    }
-    await q("update ledger.operations set state=$2 where id=$1", [
-      id,
-      op.state,
-    ]);
-    await q("insert into ledger.outbox(id,state) values ($1,$2)", [
-      id,
-      op.state,
-    ]);
-    return op;
   });
+}
+async function dispatch(op: Row) {
+  const command: Command = {
+    operation: op.id,
+    step: op.step,
+    amount: op.amount,
+    id: op.step === "credit" && op.recipient ? op.recipient : op.actor,
+  };
+  if (publish) {
+    await publish("TransactionSaved", op.id, command);
+    await query(
+      "update ledger.operations set sent_at=now() where id=$1 and step=$2 and state='pending'",
+      [op.id, op.step],
+    );
+  } else {
+    await advance(await call(account + "/internal/entries", command));
+  }
 }
 let busy = false;
 async function tick() {
   if (busy) return;
   busy = true;
   try {
-    for (const { id } of await query(
-      "select id from ledger.operations where state='pending' order by created_at limit 25",
-    )) {
+    const pending = await query(
+      "select * from ledger.operations where state='pending' and (sent_at is null or sent_at < now()-interval '30 seconds') order by created_at limit 25",
+    );
+    for (const op of pending) {
       try {
-        await processOne(id);
+        await dispatch(op);
       } catch (e) {
-        console.warn("retry pending", id);
+        console.error("ошибка отправки", op.id, e);
       }
     }
-    if (producer) {
-      const events = await query(
+    if (publish) {
+      for (const event of await query(
         "select id,state from ledger.outbox where not sent limit 50",
-      );
-      for (const event of events) {
-        await producer.send({
-          topic: "oni.operations",
-          messages: [{ key: event.id, value: JSON.stringify(event) }],
-        });
+      )) {
+        await publish("oni.operations", event.id, event);
         await query("update ledger.outbox set sent=true where id=$1", [
           event.id,
         ]);
@@ -139,6 +143,17 @@ class Transaction {
       [await owner(token)],
     );
   }
+  @Get(":id") async get(
+    @Headers("authorization") token: string,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    const [row] = await query(
+      "select * from ledger.operations where id=$1 and (actor=$2 or (recipient=$2 and state='completed'))",
+      [id, await owner(token)],
+    );
+    if (!row) throw new NotFoundException();
+    return row;
+  }
   @Post() async submit(
     @Headers("authorization") token: string,
     @Body() data: Operation,
@@ -148,8 +163,15 @@ class Transaction {
     if ((data.kind === "transfer") !== Boolean(target) || target === actor)
       throw new BadRequestException("Проверьте получателя");
     const [op]: Row[] = await query(
-      "insert into ledger.operations(actor,request_id,kind,amount,recipient) values($1,$2,$3,$4,$5) on conflict(actor,request_id) do update set request_id=excluded.request_id returning *",
-      [actor, data.requestId, data.kind, data.amount, target],
+      "insert into ledger.operations(actor,request_id,kind,amount,recipient,step) values($1,$2,$3,$4,$5,$6) on conflict(actor,request_id) do update set request_id=excluded.request_id returning *",
+      [
+        actor,
+        data.requestId,
+        data.kind,
+        data.amount,
+        target,
+        data.kind === "deposit" ? "credit" : "debit",
+      ],
     );
     if (
       op.kind !== data.kind ||
@@ -157,13 +179,24 @@ class Transaction {
       op.recipient !== target
     )
       throw new ConflictException("Ключ уже использован для другой операции");
-    return processOne(op.id);
+    if (op.state !== "pending") return op;
+    void tick();
+    // при задержке брокера клиент получит pending и сможет запросить статус
+    const until = Date.now() + 4500;
+    let current = op;
+    while (current.state === "pending" && Date.now() < until) {
+      await pause(60);
+      [current] = await query("select * from ledger.operations where id=$1", [
+        op.id,
+      ]);
+    }
+    return current;
   }
 }
 async function main() {
   await connect("transaction");
-  if (producer) await producer.connect();
+  publish = await broker<Result>("transaction", "BalanceChanged", advance);
   await start(Transaction, "transaction", 3103);
-  setInterval(tick, 1500).unref();
+  setInterval(tick, 150).unref();
 }
 main();
