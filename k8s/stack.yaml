@@ -17,6 +17,9 @@ spec:
       labels: {app: account}
     spec:
       initContainers:
+        - name: wait-kafka
+          image: oni:local
+          command: ["node", "-e", "function wait(){require('net').connect(9092,'kafka').once('connect',()=>process.exit(0)).on('error',()=>setTimeout(wait,2000))}wait()"]
         - name: wait-postgres
           image: postgres:16-alpine
           command: ["sh", "-c", "until pg_isready -h postgres -U postgres; do sleep 2; done"]
@@ -32,6 +35,8 @@ spec:
             - {name: AUTH_URL, value: "http://auth:3102"}
             - name: INTERNAL_KEY
               valueFrom: {secretKeyRef: {name: oni, key: INTERNAL_KEY}}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+            - {name: KAFKA_BROKER, value: "kafka:9092"}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
             - {name: DATABASE_URL, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/postgres"}
@@ -95,6 +100,9 @@ spec:
       labels: {app: transaction}
     spec:
       initContainers:
+        - name: wait-kafka
+          image: oni:local
+          command: ["node", "-e", "function wait(){require('net').connect(9092,'kafka').once('connect',()=>process.exit(0)).on('error',()=>setTimeout(wait,2000))}wait()"]
         - name: wait-postgres
           image: postgres:16-alpine
           command: ["sh", "-c", "until pg_isready -h postgres -U postgres; do sleep 2; done"]
@@ -110,6 +118,7 @@ spec:
             - {name: AUTH_URL, value: "http://auth:3102"}
             - name: INTERNAL_KEY
               valueFrom: {secretKeyRef: {name: oni, key: INTERNAL_KEY}}
+            - {name: KAFKA_BROKER, value: "kafka:9092"}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
             - {name: DATABASE_URL, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/postgres"}
@@ -128,6 +137,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: postgres}
 spec:
+  strategy: {type: Recreate}
   replicas: 1
   selector:
     matchLabels: {app: postgres}
@@ -135,11 +145,16 @@ spec:
     metadata:
       labels: {app: postgres}
     spec:
+      volumes:
+        - name: pg
+          persistentVolumeClaim: {claimName: pg}
       containers:
         - name: postgres
           image: postgres:16-alpine
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 5432}]
+          volumeMounts:
+            - {name: pg, mountPath: /var/lib/postgresql/data, subPath: data}
           env:
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: oni, key: POSTGRES_PASSWORD}}
@@ -169,3 +184,66 @@ spec:
           image: redis:7-alpine
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 6379}]
+
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kafka}
+spec:
+  selector: {app: kafka}
+  ports: [{port: 9092}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kafka}
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: kafka}
+  template:
+    metadata:
+      labels: {app: kafka}
+    spec:
+      enableServiceLinks: false
+      securityContext: {fsGroup: 1000}
+      volumes:
+        - name: messages
+          persistentVolumeClaim: {claimName: messages}
+      containers:
+        - name: kafka
+          image: apache/kafka:3.9.1
+          ports: [{containerPort: 9092}]
+          volumeMounts:
+            - {name: messages, mountPath: /var/lib/kafka/data}
+          env:
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka:9092"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
+            - {name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0"}
+            - {name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data}
+          readinessProbe:
+            tcpSocket: {port: 9092}
+            periodSeconds: 3
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: pg}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: messages}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}

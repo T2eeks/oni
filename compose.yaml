@@ -48,9 +48,13 @@ services:
     command: ["node", "dist/account.js"]
     environment:
       <<: *env
+      REDIS_URL: redis://redis:6379
+      KAFKA_BROKER: kafka:9092
     ports: ["127.0.0.1:3101:3101"]
     depends_on:
       postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka: {condition: service_healthy}
 
   auth:
     <<: *app

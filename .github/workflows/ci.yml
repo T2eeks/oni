@@ -32,9 +32,19 @@ jobs:
       - run: docker build -t oni:local .
       - run: docker compose up -d --wait --wait-timeout 150
       - run: npm run smoke
-      - name: Check five Kafka events
+        env:
+          CHECK_REDIS: "1"
+      - name: Проверка кэша и событий
         run: |
-          docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic oni.operations --from-beginning --max-messages 5 --timeout-ms 45000 > events
+          docker compose logs --no-log-prefix auth | grep "login cache"
+          docker compose logs auth | grep -q "login cache hit"
+          read_topic() {
+            docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic "$1" --from-beginning --max-messages "$2" --timeout-ms 45000
+          }
+          read_topic TransactionSaved 8 > commands
+          read_topic BalanceChanged 8 > replies
+          read_topic oni.operations 5 > events
+          node test/events.cjs
           cat events
           test "$(wc -l < events)" = 5
           grep -q compensated events
@@ -65,6 +75,8 @@ jobs:
           kubectl wait --for=condition=available deployment --all --timeout=210s
           kubectl rollout status deployment/auth --timeout=120s
           kubectl get pods
+          kubectl get pvc
+          kubectl exec deployment/auth -- node -e "async function ready(){for(let i=0;i<30;i++){try{for(const host of ['account:3101','transaction:3103','auth:3102']){if(!(await fetch('http://'+host+'/health')).ok)throw Error(host)}return}catch(e){await new Promise(r=>setTimeout(r,1000))}}process.exit(1)} ready()"
       - name: Test through Kubernetes services
         run: |
           kubectl port-forward service/account 3101:3101 &
@@ -72,5 +84,8 @@ jobs:
           kubectl port-forward service/transaction 3103:3103 &
           npm run smoke
       - if: failure()
-        run: kubectl get pods && kubectl get events --sort-by=.lastTimestamp | tail -40
+        run: |
+          kubectl get pods,pvc
+          kubectl get events --sort-by=.lastTimestamp | tail -40
+          for app in kafka account transaction auth; do kubectl logs deployment/$app -c $app --tail=25 || true; done
 
