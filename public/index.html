@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Контур • учебный кошелёк</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #142d32;
+        background: #f3f5f4;
+        font:
+          16px/1.45 "Segoe UI",
+          sans-serif;
+      }
+      main {
+        width: min(960px, 92%);
+        margin: 3vh auto;
+      }
+      header,
+      .row,
+      .logo,
+      .entry {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .logo {
+        font-size: 23px;
+        font-weight: 700;
+        letter-spacing: -0.8px;
+      }
+      .mark {
+        background: #145749;
+        color: white;
+        border-radius: 12px;
+        width: 40px;
+        height: 40px;
+        display: grid;
+        place-items: center;
+      }
+      header {
+        padding-bottom: 23px;
+        border-bottom: 1px solid #d5ddda;
+      }
+      small,
+      footer {
+        font-size: 14px;
+        color: #586e6b;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1px;
+        margin: 26px 0 16px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 0 0 14px;
+      }
+      section {
+        border: 1px solid #dce5e1;
+        background: white;
+        border-radius: 20px;
+        padding: 24px;
+      }
+      .grid,
+      .cards {
+        display: grid;
+        grid-template-columns: 1fr 1.15fr;
+        gap: 18px;
+      }
+      .cards {
+        grid-template-columns: 1fr 1fr;
+        margin-bottom: 18px;
+      }
+      .card {
+        background: #134a42;
+        color: white;
+        position: relative;
+        overflow: hidden;
+        border: 0;
+      }
+      .card:last-child {
+        background: #d7e8df;
+        color: #163f38;
+      }
+      .card:after,
+      .card:before {
+        content: "";
+        position: absolute;
+        right: -60px;
+        top: -40px;
+        width: 175px;
+        height: 175px;
+        border-radius: 100%;
+        border: 1px solid currentColor;
+        opacity: 0.22;
+      }
+      .card:before {
+        right: -85px;
+        top: -14px;
+      }
+      .card strong {
+        display: block;
+        font-size: 36px;
+        font-weight: 600;
+        letter-spacing: -1px;
+        font-variant-numeric: tabular-nums;
+        margin: 10px 0;
+      }
+      .card span {
+        font-size: 14px;
+        opacity: 0.84;
+      }
+      label {
+        display: block;
+        font-size: 14px;
+        color: #36524e;
+        margin: 12px 0 5px;
+      }
+      input,
+      select,
+      button {
+        font: inherit;
+        border: 1px solid #c8d6d1;
+        color: inherit;
+        padding: 10px 12px;
+        border-radius: 10px;
+        width: 100%;
+        background: white;
+      }
+      button {
+        background: #135848;
+        border: 0;
+        color: white;
+        cursor: pointer;
+        margin-top: 18px;
+        font-weight: 600;
+      }
+      button:hover {
+        background: #0b4538;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      #reset {
+        width: auto;
+        margin: 0;
+        background: transparent;
+        color: #22594e;
+        font-size: 14px;
+        padding: 5px;
+      }
+      .entry {
+        border-top: 1px solid #e6ece9;
+        padding: 12px 0;
+        font-size: 15px;
+      }
+      .entry b {
+        white-space: nowrap;
+      }
+      .entry small {
+        display: block;
+        font-size: 13px;
+      }
+      .bad {
+        color: #a0391a;
+      }
+      output {
+        display: block;
+        margin-top: 9px;
+        font-size: 14px;
+      }
+      footer {
+        margin-top: 20px;
+      }
+      a {
+        color: inherit;
+      }
+      #message {
+        font-size: 15px;
+      }
+      #history {
+        max-height: 380px;
+        overflow: auto;
+      }
+      #history:empty:after {
+        content: "Операций пока нет";
+      }
+      .pill {
+        border: 1px solid #b9cec6;
+        font-size: 13px;
+        padding: 5px 13px;
+        border-radius: 24px;
+        color: #30564d;
+      }
+      @media (max-width: 670px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .cards {
+          gap: 10px;
+        }
+        section {
+          padding: 16px;
+        }
+        .card strong {
+          font-size: 23px;
+        }
+        .card:after,
+        .card:before {
+          display: none;
+        }
+        .pill {
+          font-size: 12px;
+        }
+        .logo {
+          font-size: 20px;
+        }
+        h1 {
+          font-size: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="logo">
+          <span class="mark"
+            ><svg
+              width="26"
+              height="26"
+              viewBox="0 0 26 26"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="10" cy="13" r="7" />
+              <circle cx="16" cy="13" r="7" /></svg></span
+          >Контур
+        </div>
+        <span class="pill">Учебный кошелёк</span>
+      </header>
+      <div class="row">
+        <h1>Счета и переводы</h1>
+        <button id="reset">Новая сессия</button>
+      </div>
+      <div class="cards">
+        <section class="card">
+          Анна<strong id="a">—</strong><span>Основной счёт</span>
+        </section>
+        <section class="card">
+          Борис<strong id="b">—</strong><span>Получатель</span>
+        </section>
+      </div>
+      <div class="grid">
+        <section>
+          <h2>Новая операция</h2>
+          <form>
+            <label for="kind">Операция по счёту Анны</label
+            ><select id="kind">
+              <option value="transfer">Перевод Борису</option>
+              <option value="deposit">Пополнение</option>
+              <option value="withdraw">Списание</option>
+              <option value="missing">Перевод на отсутствующий счёт</option>
+            </select>
+            <label for="amount">Сумма, ₽</label
+            ><input
+              id="amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              max="1000000"
+              required
+              value="25"
+            />
+            <button id="send" disabled>Выполнить</button
+            ><output id="message" aria-live="polite">Подготовка счетов…</output>
+          </form>
+        </section>
+        <section>
+          <h2>История Анны</h2>
+          <div id="history"></div>
+        </section>
+      </div>
+      <footer>
+        Все суммы условные. При запуске создаются два тестовых счёта.
+        <a href="/docs">API Auth</a>
+      </footer>
+    </main>
+    <script src="/wallet.js"></script>
+  </body>
+</html>

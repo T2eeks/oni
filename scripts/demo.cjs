@@ -25,4 +25,6 @@ if (process.argv.includes("--test")) {
   });
   test.on("exit", (code) => stop(code ?? 1));
 } else
-  console.log("Swagger: http://127.0.0.1:3101/docs | :3102/docs | :3103/docs");
+  console.log(
+    "Кошелёк: http://127.0.0.1:3102/ | Swagger: http://127.0.0.1:3101/docs | :3102/docs | :3103/docs",
+  );

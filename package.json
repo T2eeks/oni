@@ -6,8 +6,9 @@
     "test": "node scripts/demo.cjs --test",
     "build": "tsc",
     "start": "node scripts/demo.cjs",
-    "check": "prettier --check src scripts test",
-    "smoke": "node --test test/wallet.test.cjs"
+    "check": "prettier --check src scripts test public",
+    "smoke": "node --test test/wallet.test.cjs",
+    "ui": "node test/interface.cjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
@@ -28,6 +29,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "playwright": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3"
   },

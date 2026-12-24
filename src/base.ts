@@ -1,6 +1,5 @@
 import "reflect-metadata";
 import {
-  BadRequestException,
   Controller,
   Get,
   Module,
@@ -90,7 +89,13 @@ export async function start(controller: Type, service: string, port: number) {
   }
   @Module({ controllers: [controller, Health] })
   class App {}
-  const app = await NestFactory.create(App, { logger: ["error", "warn"] });
+  const app = await NestFactory.create<
+    import("@nestjs/platform-express").NestExpressApplication
+  >(App, { logger: ["error", "warn"] });
+  app.enableCors({
+    origin: ["http://127.0.0.1:3102", "http://localhost:3102"],
+  });
+  if (service === "auth") app.useStaticAssets("public");
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
