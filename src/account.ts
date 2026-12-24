@@ -1,9 +1,11 @@
+import { redis, loginKey, connectCache } from "./cache";
 import { connect, query, atomic, start, guard, owner } from "./base";
 import {
   Controller,
   Post,
   Get,
   Patch,
+  Delete,
   Body,
   Headers,
   ConflictException,
@@ -18,6 +20,7 @@ import {
 } from "@nestjs/swagger";
 import {
   IsEmail,
+  IsOptional,
   IsString,
   Length,
   IsUUID,
@@ -39,6 +42,12 @@ class Register extends Credentials {
 }
 class Name {
   @ApiProperty() @Length(1, 48) @Matches(/\S/) name!: string;
+}
+class Lookup extends Credentials {
+  @IsOptional() @IsUUID() cached?: string;
+}
+class Identity {
+  @IsUUID() id!: string;
 }
 class Entry {
   @IsUUID() operation!: string;
@@ -64,18 +73,66 @@ class Account {
   }
   @ApiExcludeEndpoint() @Post("internal/verify") async verify(
     @Headers("x-internal-key") key: string,
-    @Body() data: Credentials,
+    @Body() data: Lookup,
   ) {
     guard(key);
-    const [row] = await query(
-      "select id,password_hash from account.users where email=$1",
-      [data.email.toLowerCase()],
-    );
+    const email = data.email.toLowerCase();
+    let row = data.cached
+      ? (
+          await query(
+            "select id,password_hash from account.users where id=$1 and email=$2",
+            [data.cached, email],
+          )
+        )[0]
+      : null;
+    if (!row)
+      [row] = await query(
+        "select id,password_hash from account.users where email=$1",
+        [email],
+      );
     const [salt, hash] = (row?.password_hash || "absent:").split(":");
     const result = (await derive(data.password, salt, 64)) as Buffer;
     if (!row || !timingSafeEqual(result, Buffer.from(hash, "hex")))
       throw new UnauthorizedException();
     return { id: row.id };
+  }
+  @ApiExcludeEndpoint() @Post("internal/active") async active(
+    @Headers("x-internal-key") key: string,
+    @Body() user: Identity,
+  ) {
+    guard(key);
+    if (
+      !(await query("select 1 from account.users where id=$1", [user.id]))
+        .length
+    )
+      throw new UnauthorizedException();
+    return { active: true };
+  }
+  @ApiBearerAuth() @Delete("me") async remove(
+    @Headers("authorization") token: string,
+  ) {
+    const id = await owner(token);
+    return atomic(async (q) => {
+      const [user] = await q(
+        "select email,balance from account.users where id=$1 for update",
+        [id],
+      );
+      if (!user) throw new NotFoundException();
+      if (
+        BigInt(user.balance) !== 0n ||
+        (
+          await q("select 1 from account.entries where user_id=$1 limit 1", [
+            id,
+          ])
+        ).length
+      )
+        throw new ConflictException(
+          "Удалять можно только пустые счета без проводок",
+        );
+      if (redis) await redis.del(loginKey(user.email));
+      await q("delete from account.users where id=$1", [id]);
+      return { deleted: true };
+    });
   }
   @ApiBearerAuth() @Get("me") async profile(
     @Headers("authorization") token: string,
@@ -126,4 +183,6 @@ class Account {
     });
   }
 }
-connect("account").then(() => start(Account, "account", 3101));
+Promise.all([connect("account"), connectCache()]).then(() =>
+  start(Account, "account", 3101),
+);

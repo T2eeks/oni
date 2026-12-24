@@ -143,3 +143,41 @@ test("10 | revoke a session across service boundaries", async () => {
   assert.equal(await balance(tb), 2500);
   console.log("logout 200, Account 401, Transaction 401, B = 2500");
 });
+
+test("11 | обновление токенов и выход", async () => {
+  const { email, password } = b;
+  const pair = await request(2, "/login", 201, { email, password });
+  const body = { refreshToken: pair.refreshToken };
+  await request(2, "/session", 401, undefined, pair.refreshToken);
+  await request(2, "/refresh", 401, { refreshToken: pair.token });
+  const next = await request(2, "/refresh", 201, body);
+  await request(2, "/refresh", 401, body);
+  await request(1, "/me", 401, undefined, pair.token);
+  assert.equal(await balance(next.token), 2500);
+  await request(2, "/session", 200, undefined, next.token, "DELETE");
+  await request(2, "/refresh", 401, { refreshToken: next.refreshToken });
+  console.log("refresh 201, replay 401, old access 401, revoked refresh 401");
+});
+test("12 | повторный вход и удаление профиля", async () => {
+  const user = data("Иван");
+  const first = await request(1, "/users", 201, user);
+  const token = await login(user);
+  const second = await login({ ...user, email: user.email.toUpperCase() });
+  await request(2, "/login", 401, {
+    email: user.email,
+    password: randomUUID(),
+  });
+  await request(1, "/me", 409, undefined, tb, "DELETE");
+  await request(1, "/me", 200, undefined, token, "DELETE");
+  await request(2, "/session", 401, undefined, second);
+  await request(2, "/login", 401, {
+    email: user.email,
+    password: user.password,
+  });
+  const fresh = await request(1, "/users", 201, user);
+  assert.notEqual(fresh.id, first.id);
+  const other = await login(user);
+  assert.equal((await request(1, "/me", 200, undefined, other)).id, fresh.id);
+  await request(1, "/me", 200, undefined, other, "DELETE");
+  console.log("delete 200, old session 401, new user id verified");
+});
