@@ -16,6 +16,10 @@ spec:
     metadata:
       labels: {app: account}
     spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -U postgres; do sleep 2; done"]
       containers:
         - name: account
           image: oni:local
@@ -90,6 +94,10 @@ spec:
     metadata:
       labels: {app: transaction}
     spec:
+      initContainers:
+        - name: wait-postgres
+          image: postgres:16-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -U postgres; do sleep 2; done"]
       containers:
         - name: transaction
           image: oni:local
