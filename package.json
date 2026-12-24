@@ -1,0 +1,35 @@
+{
+  "name": "oni",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node scripts/demo.cjs --test",
+    "build": "tsc",
+    "start": "node scripts/demo.cjs",
+    "check": "prettier --check src scripts test",
+    "smoke": "node --test test/wallet.test.cjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@nestjs/common": "^11.2.15",
+    "@nestjs/core": "^11.2.15",
+    "@nestjs/platform-express": "^11.2.15",
+    "@nestjs/swagger": "^11.4.8",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "jsonwebtoken": "^9.0.3",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.23.1",
+    "redis": "^5.12.5",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  },
+  "private": true
+}
